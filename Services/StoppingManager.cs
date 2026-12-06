@@ -25,12 +25,13 @@ namespace Onec.DebugAdapter.Services
         private readonly IDebugTargetsManager _targetsManager;
         private DebugProtocolClient _client = null!;
 
-        private readonly ConcurrentDictionary<int, TaskCompletionSource> _callStackRequestTasks = new();
-        private readonly ConcurrentDictionary<int, List<StackItemViewInfoData>> _threadsCallStack = new();
+        private sealed record ThreadStack(int FirstFrameId, List<StackItemViewInfoData> Frames);
+        private readonly Dictionary<int, TaskCompletionSource<ThreadStack>> _callStackRequestTasks = new();
+        private readonly ConcurrentDictionary<int, ThreadStack> _threadsCallStack = new();
+        private int _lastFrameId;
         // Потоки, которым отправлен шаг или продолжение: пока предмет отладки снова не остановился,
         // сервер отвечает на вычисления отказом.
         private readonly ConcurrentDictionary<int, bool> _resumedThreads = new();
-        private readonly References<(int ThreadId, int FrameId)> _frameIdentifiers = new();
 
         private readonly ConcurrentDictionary<string, TaskCompletionSource<List<CalculationResultBaseData>>> _evaluationTasks = new();
         private readonly References<(int ThreadId, int FrameId, List<SourceCalculationDataItem> Path, ViewInterface Interface)> _variableIdentifiers = new();
@@ -360,31 +361,55 @@ namespace Onec.DebugAdapter.Services
 
         public async Task<StackTraceResponse> GetCallStack(StackTraceArguments args)
         {
-            if (!_threadsCallStack.ContainsKey(args.ThreadId))
-            {
-                _callStackRequestTasks.TryAdd(args.ThreadId, new TaskCompletionSource());
-                await _callStackRequestTasks[args.ThreadId].Task;
-            }
-
-            if (!_threadsCallStack.TryGetValue(args.ThreadId, out var callStack))
-            {
-                return new StackTraceResponse()
-                {
-                    TotalFrames = 0,
-                    StackFrames = new()
-                };
-            }
-
+            var stack = await GetThreadStack(args.ThreadId);
             return new StackTraceResponse()
             {
-                TotalFrames = callStack.Count,
-                StackFrames = callStack.Select((c, index) =>
+                TotalFrames = stack.Frames.Count,
+                StackFrames = stack.Frames.Select((c, index) =>
                     CallStackMapper.ToDapFrame(
-                        _frameIdentifiers.Add((args.ThreadId, index)),
+                        stack.FirstFrameId + index,
                         c,
                         CallStackMapper.ResolveSourcePath(_metadataProvider, c.ModuleId)
                     )).ToList()
             };
+        }
+
+        private Task<ThreadStack> GetThreadStack(int threadId)
+        {
+            lock (_callStackRequestTasks)
+            {
+                if (_threadsCallStack.TryGetValue(threadId, out var stack))
+                    return Task.FromResult(stack);
+
+                if (!_callStackRequestTasks.TryGetValue(threadId, out var pending))
+                    _callStackRequestTasks[threadId] = pending = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                return pending.Task.WaitAsync(_cancellation);
+            }
+        }
+
+        private void SetThreadStack(int threadId, List<StackItemViewInfoData> frames)
+        {
+            lock (_callStackRequestTasks)
+            {
+                // DAP-клиенты перечитывают стек и находят выбранный кадр по прежнему id.
+                // Выделяем диапазон один раз на останов для всех запросов этого стека.
+                var stack = new ThreadStack(_lastFrameId + 1, frames);
+                _lastFrameId = checked(_lastFrameId + frames.Count);
+                _threadsCallStack[threadId] = stack;
+                if (_callStackRequestTasks.Remove(threadId, out var pending))
+                    pending.SetResult(stack);
+            }
+        }
+
+        private (int ThreadId, int FrameId) ResolveFrame(int frameId)
+        {
+            foreach (var (threadId, stack) in _threadsCallStack)
+            {
+                var index = frameId - stack.FirstFrameId;
+                if (index >= 0 && index < stack.Frames.Count)
+                    return (threadId, index);
+            }
+            throw new KeyNotFoundException($"Кадр стека {frameId} недоступен");
         }
 
         /// <summary>
@@ -441,7 +466,7 @@ namespace Onec.DebugAdapter.Services
 
         public ScopesResponse GetScopes(ScopesArguments args)
         {
-            var (ThreadId, FrameId) = _frameIdentifiers.Get(args.FrameId);
+            var (ThreadId, FrameId) = ResolveFrame(args.FrameId);
 
             return new ScopesResponse()
             {
@@ -449,7 +474,8 @@ namespace Onec.DebugAdapter.Services
                 {
                     new()
                     {
-                        Name = "Локальные",
+                        Name = "Locals",
+                        PresentationHint = Scope.PresentationHintValue.Locals,
                         VariablesReference = _variableIdentifiers.Add((ThreadId, FrameId, new(), ViewInterface.Context))
                     }
                 }
@@ -568,6 +594,7 @@ namespace Onec.DebugAdapter.Services
                             return new Variable()
                             {
                                 Name = $"{c.PropInfo.PropName} ({c.ValueInfo.TypeName})",
+                                EvaluateName = Path.Count == 0 ? c.PropInfo.PropName : null,
                                 Type = c.ValueInfo.TypeName,
                                 Value = c.ValueInfo.Pres.GetUTF8String(),
                                 VariablesReference = itemReference
@@ -635,10 +662,10 @@ namespace Onec.DebugAdapter.Services
         private async Task<List<Variable>> VariablesFromSource(int threadId, int frameId)
         {
             var variables = new List<Variable>();
-            if (!_threadsCallStack.TryGetValue(threadId, out var frames) || frameId < 0 || frameId >= frames.Count)
+            if (!_threadsCallStack.TryGetValue(threadId, out var stack) || frameId < 0 || frameId >= stack.Frames.Count)
                 return variables;
 
-            var frame = frames[frameId];
+            var frame = stack.Frames[frameId];
             var url = frame.ModuleId.Url ?? "";
             var modulePath = (url.Length > 0 ? _metadataProvider.TryModulePathByExternalUrl(url, frame.ModuleId.PropertyId) : null)
                 ?? _metadataProvider.LocalModulePath((frame.ModuleId.ExtensionName ?? "", frame.ModuleId.ObjectId, frame.ModuleId.PropertyId));
@@ -689,7 +716,7 @@ namespace Onec.DebugAdapter.Services
                 }
             };
 
-            var (ThreadId, FrameId) = _frameIdentifiers.Get((int)args.FrameId!);
+            var (ThreadId, FrameId) = ResolveFrame((int)args.FrameId!);
 
             var debuggeeResponse = await Eval(ThreadId, FrameId, path, ViewInterface.Context);
             var debuggeeResponseItem = debuggeeResponse.FirstOrDefault();
@@ -925,16 +952,7 @@ namespace Onec.DebugAdapter.Services
             }
 
             if (e.Info.CallStackSpecified && frames.Count > 0)
-            {
-                _threadsCallStack.TryRemove(threadId, out _);
-                _threadsCallStack.TryAdd(threadId, frames);
-
-                if (_callStackRequestTasks.TryGetValue(threadId, out var task))
-                {
-                    _callStackRequestTasks.TryRemove(threadId, out _);
-                    task.SetResult();
-                }
-            }
+                SetThreadStack(threadId, frames);
 
             if (e.Info.HasMessage == true)
                 _client.SendOutput(e.Info.Message);
@@ -984,16 +1002,7 @@ namespace Onec.DebugAdapter.Services
             var threadId = _targetsManager.GetThreadId(e.Info.TargetId);
 
             if (e.Info.CallStackSpecified)
-            {
-                _threadsCallStack.TryRemove(threadId, out _);
-                _threadsCallStack.TryAdd(threadId, e.Info.CallStack.Reverse().ToList());
-
-                if (_callStackRequestTasks.TryGetValue(threadId, out var task))
-                {
-                    _callStackRequestTasks.TryRemove(threadId, out _);
-                    task.SetResult();
-                }
-            }
+                SetThreadStack(threadId, e.Info.CallStack.Reverse().ToList());
 
             _client.SendEvent(new StoppedEvent()
             {
