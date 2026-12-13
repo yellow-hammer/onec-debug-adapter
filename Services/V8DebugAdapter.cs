@@ -217,13 +217,26 @@ namespace Onec.DebugAdapter.Services
         {
             try
             {
-                responder.SetResponse(await _stoppingManager.GetVariables(responder.Arguments));
+                var response = await _stoppingManager.GetVariables(responder.Arguments);
+                ApplyVariableRange(response, responder.Arguments);
+                responder.SetResponse(response);
             }
             catch (OperationCanceledException) { }
             catch (Exception ex)
             {
                 SetProtocolError(responder, $"Ошибка при получении переменных", ex);
             }
+        }
+
+        internal static void ApplyVariableRange(VariablesResponse response, VariablesArguments args)
+        {
+            var start = args.Start ?? 0;
+            var count = args.Count ?? 0;
+            if (response.Variables is null || (start <= 0 && count <= 0))
+                return;
+
+            var range = response.Variables.Skip(start);
+            response.Variables = (count > 0 ? range.Take(count) : range).ToList();
         }
 
         protected override async void HandleSetVariableRequestAsync(IRequestResponder<SetVariableArguments, SetVariableResponse> responder)
