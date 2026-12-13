@@ -1,5 +1,6 @@
 ﻿using Microsoft.VisualStudio.Shared.VSCodeDebugProtocol;
 using Microsoft.VisualStudio.Shared.VSCodeDebugProtocol.Messages;
+using Microsoft.VisualStudio.Shared.VSCodeDebugProtocol.Utilities;
 using Newtonsoft.Json.Linq;
 using Onec.DebugAdapter.DebugProtocol;
 using Onec.DebugAdapter.DebugServer;
@@ -305,8 +306,8 @@ namespace Onec.DebugAdapter.Services
 
         private async Task InitLaunchAttach(IRequestResponder responder, Dictionary<string, JToken> configurationArgs, bool launch)
         {
+            Log.Init(Protocol, configurationArgs.GetValueAsBool("trace") ?? false);
             await _configuration.Init(configurationArgs);
-            Log.Init(Protocol, _configuration.DiagnosticLogging);
             Log.Debug($"старт отладки ({(launch ? "launch" : "attach")}); файловая ИБ={_configuration.IsFileInfoBase}; свой сервер отладки={_configuration.OwnsDebugServer}");
 
             if (_configuration.OwnsDebugServer)

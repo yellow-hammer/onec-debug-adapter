@@ -31,7 +31,6 @@ namespace Onec.DebugAdapter.Tests
         public int PollMaxDelayMs => 200;
         public int CalcWaitingTimeMs => 100;
         public IReadOnlyList<int> VariablesRetryDelaysMs => [];
-        public bool DiagnosticLogging => false;
         public string User => string.Empty;
         public string Password => string.Empty;
         public void SetDebugServerPort(int port) { }

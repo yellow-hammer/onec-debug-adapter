@@ -26,6 +26,32 @@ namespace Onec.DebugAdapter.Tests
         };
 
         [Fact]
+        public async Task РазныеИсходникиОдногоРасширенияНеМешаютПрисоединению()
+        {
+            var configuration = new DebugConfiguration();
+            var arguments = Arguments("attach", @"/FC:\proj\build\ib");
+            arguments["extensions"] = new JArray(Fixture("designer"), Fixture("edt"));
+
+            await configuration.Init(arguments);
+
+            Assert.Empty(configuration.Extensions);
+            Assert.True(configuration.Initialization.IsCompletedSuccessfully);
+        }
+
+        [Fact]
+        public async Task ПроектИКаталогИсходниковEdtЗадаютОдноРасширение()
+        {
+            var configuration = new DebugConfiguration();
+            var arguments = Arguments("attach", @"/FC:\proj\build\ib");
+            arguments["extensions"] = new JArray(Fixture("edt"), Fixture("edt", "src", "."), Fixture("platform"));
+
+            await configuration.Init(arguments);
+
+            Assert.Single(configuration.Extensions);
+            Assert.Equal(Fixture("edt", "src"), configuration.Extensions["Конфигурация"]);
+        }
+
+        [Fact]
         public async Task ПрисоединениеКФайловойБазеИдётКСерверуПоПортуИзНастроек()
         {
             var configuration = new DebugConfiguration();

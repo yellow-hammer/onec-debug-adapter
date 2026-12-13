@@ -28,7 +28,6 @@ namespace Onec.DebugAdapter.Services
         int PollMaxDelayMs { get; }
         int CalcWaitingTimeMs { get; }
         IReadOnlyList<int> VariablesRetryDelaysMs { get; }
-        bool DiagnosticLogging { get; }
         string User { get; }
         string Password { get; }
 

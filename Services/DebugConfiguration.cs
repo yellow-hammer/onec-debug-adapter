@@ -87,9 +87,6 @@ namespace Onec.DebugAdapter.Services
         // Паузы повторов при пустом ответе сервера на запрос локальных переменных.
         public IReadOnlyList<int> VariablesRetryDelaysMs { get; private set; } = new[] { 50, 100, 150 };
 
-        // Диагностический вывод адаптера (флаг trace конфигурации запуска).
-        public bool DiagnosticLogging { get; private set; }
-
         // Учётные данные автовхода в ИБ; пусто — стандартное окно аутентификации.
         public string User { get; private set; } = string.Empty;
         public string Password { get; private set; } = string.Empty;
@@ -107,7 +104,6 @@ namespace Onec.DebugAdapter.Services
             var retryDelays = GetValueAsIntArray(arguments, "variablesRetryDelaysMs");
             if (retryDelays is { Count: > 0 })
                 VariablesRetryDelaysMs = retryDelays;
-            DiagnosticLogging = arguments.GetValueAsBool("trace") ?? false;
             User = arguments.GetValueAsString("user");
             Password = arguments.GetValueAsString("password");
 
@@ -222,21 +218,22 @@ namespace Onec.DebugAdapter.Services
             if (paths == null)
                 return;
 
-            foreach (var path in paths)
+            var comparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+            foreach (var group in paths.Select(ExtensionSource).GroupBy(source => source.Name, StringComparer.OrdinalIgnoreCase))
             {
-                var extensionName = ExtensionName(path);
-                if (string.IsNullOrEmpty(extensionName))
-                {
-                    Log.Debug($"расширение «{path}» пропущено: исходного кода расширения там нет");
+                if (string.IsNullOrEmpty(group.Key))
                     continue;
-                }
 
-                _extensions[extensionName] = path;
+                var roots = group.Select(source => Path.TrimEndingDirectorySeparator(Path.GetFullPath(source.Root)))
+                    .Distinct(comparer).ToArray();
+                if (roots.Length == 1)
+                    _extensions.Add(group.Key, roots[0]);
+                else
+                    Log.Debug($"расширение «{group.Key}» пропущено: несколько каталогов исходников: {string.Join(", ", roots)}");
             }
         }
 
-        /// <summary>Имя расширения из его исходного кода; пусто - каталог не содержит расширения.</summary>
-        private static string ExtensionName(string path)
+        private static (string Name, string Root) ExtensionSource(string path)
         {
             var designerFile = Path.Join(path, "Configuration.xml");
             if (File.Exists(designerFile))
@@ -244,14 +241,15 @@ namespace Onec.DebugAdapter.Services
                 var xml = new XmlDocument();
                 xml.Load(designerFile);
                 var xPath = "/*[local-name()='MetaDataObject']/*[local-name()='Configuration']/*[local-name()='Properties']/*[local-name()='Name']";
-                return xml.SelectSingleNode(xPath)?.InnerText ?? string.Empty;
+                return (xml.SelectSingleNode(xPath)?.InnerText ?? string.Empty, path);
             }
 
             var edtRoot = EdtLayout.FindSourcesRoot(path);
             if (edtRoot != null)
-                return EdtLayout.ConfigurationName(Path.Combine(edtRoot, "Configuration", "Configuration.mdo"));
+                return (EdtLayout.ConfigurationName(Path.Combine(edtRoot, "Configuration", "Configuration.mdo")), edtRoot);
 
-            return string.Empty;
+            Log.Debug($"расширение «{path}» пропущено: исходного кода расширения там нет");
+            return (string.Empty, path);
         }
 
         public T CreateRequest<T>() where T : RDbgBaseRequest, new()
