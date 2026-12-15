@@ -29,10 +29,10 @@ dotnet publish onec-debug-adapter.csproj -c Release -o out/onec-debug-adapter
 - `OnecDebugAdapter.dll`
 - сопутствующие библиотеки.
 
-Запуск DAP‑процесса вручную (пример):
+Для ручного запуска из корня репозитория выполните команду.
 
 ```bash
-dotnet OnecDebugAdapter.dll
+dotnet out/onec-debug-adapter/OnecDebugAdapter.dll
 ```
 
 Обычно запуск и параметры адаптера (аргументы, рабочий каталог) полностью
@@ -54,3 +54,5 @@ dotnet OnecDebugAdapter.dll
 
 Полное пользовательское руководство со всеми параметрами и сценариями —
 [docs/debug.md расширения vscode-1c-platform-tools](https://github.com/yellow-hammer/vscode-1c-platform-tools/blob/main/docs/debug.md).
+
+Инструкции по работе с кодом адаптера собраны в [AGENTS.md](AGENTS.md).
