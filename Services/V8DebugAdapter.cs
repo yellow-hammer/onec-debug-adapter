@@ -266,19 +266,17 @@ namespace Onec.DebugAdapter.Services
         }
 
         protected override async void HandleContinueRequestAsync(IRequestResponder<ContinueArguments, ContinueResponse> responder)
-            => await SendStepEvent(responder, responder.Arguments.ThreadId, DebugStepAction.Continue, responder.Arguments.SingleThread == true, () =>
-            {
-                responder.SetResponse(new ContinueResponse() { AllThreadsContinued = responder.Arguments.SingleThread != true });
-            });
+            => await SendStepEvent(responder, responder.Arguments.ThreadId, DebugStepAction.Continue,
+                new ContinueResponse { AllThreadsContinued = responder.Arguments.SingleThread != true });
 
         protected override async void HandleNextRequestAsync(IRequestResponder<NextArguments> responder)
-            => await SendStepEvent(responder, responder.Arguments.ThreadId, DebugStepAction.Step, responder.Arguments.SingleThread == true);
+            => await SendStepEvent(responder, responder.Arguments.ThreadId, DebugStepAction.Step, new NextResponse());
 
         protected override async void HandleStepInRequestAsync(IRequestResponder<StepInArguments> responder)
-            => await SendStepEvent(responder, responder.Arguments.ThreadId, DebugStepAction.StepIn, responder.Arguments.SingleThread == true);
+            => await SendStepEvent(responder, responder.Arguments.ThreadId, DebugStepAction.StepIn, new StepInResponse());
 
         protected override async void HandleStepOutRequestAsync(IRequestResponder<StepOutArguments> responder)
-            => await SendStepEvent(responder, responder.Arguments.ThreadId, DebugStepAction.StepOut, responder.Arguments.SingleThread == true);
+            => await SendStepEvent(responder, responder.Arguments.ThreadId, DebugStepAction.StepOut, new StepOutResponse());
 
         protected override void HandleTerminateRequestAsync(IRequestResponder<TerminateArguments> responder)
         {
@@ -516,7 +514,7 @@ namespace Onec.DebugAdapter.Services
             }
         }
 
-        private async Task SendStepEvent<T>(T responder, int threadId, DebugStepAction action, bool singleThread, Action? successAction = null) where T : IRequestResponder
+        private async Task SendStepEvent(IRequestResponder responder, int threadId, DebugStepAction action, ResponseBody responseBody)
         {
             try
             {
@@ -551,7 +549,7 @@ namespace Onec.DebugAdapter.Services
                         }
                     }
 
-                successAction?.Invoke();
+                responder.SetResponse(responseBody);
             }
             catch (Exception ex)
             {
