@@ -92,6 +92,59 @@ namespace Onec.DebugAdapter.Tests
                 () => _manager.GetVariables(new VariablesArguments { VariablesReference = reference }));
         }
 
+        [Fact]
+        public async Task ПовторноеЧтениеСтекаСохраняетИдентификаторВыбранногоКадра()
+        {
+            _listener.RaiseCallStackFormed(Stop());
+            var first = await _manager.GetCallStack(new StackTraceArguments { ThreadId = 0 });
+            var selected = Assert.Single(first.StackFrames).Id;
+            var second = await _manager.GetCallStack(new StackTraceArguments { ThreadId = 0, StartFrame = 0, Levels = 50 });
+            Assert.Equal(selected, Assert.Single(second.StackFrames).Id);
+
+            _manager.ThreadResumed(0);
+            _listener.RaiseCallStackFormed(Stop());
+            var next = await _manager.GetCallStack(new StackTraceArguments { ThreadId = 0 });
+            Assert.NotEqual(selected, Assert.Single(next.StackFrames).Id);
+        }
+
+        [Fact]
+        public async Task ОбластьЛокальныхПеременныхРаспознаётсяПоИмениИПодсказке()
+        {
+            _listener.RaiseCallStackFormed(Stop());
+            var stack = await _manager.GetCallStack(new StackTraceArguments { ThreadId = 0 });
+            var scope = Assert.Single(_manager.GetScopes(new ScopesArguments { FrameId = stack.StackFrames[0].Id }).Scopes);
+
+            Assert.Contains("local", scope.Name, StringComparison.OrdinalIgnoreCase);
+            Assert.Equal(Scope.PresentationHintValue.Locals, scope.PresentationHint);
+        }
+
+        [Fact]
+        public async Task ЛокальнаяПеременнаяДоступнаПоИмениИзКода()
+        {
+            var reference = StopAndTakeLocalsReference();
+            _server.Locals = new RdbgEvalLocalVariablesResponse
+            {
+                Result = new()
+                {
+                    ResultValueInfo = new(),
+                    CalculationResult = new()
+                    {
+                        ViewInterface = ViewInterface.Context,
+                        ValueOfContextPropInfo =
+                        {
+                            new() { PropInfo = new() { PropName = "Отказ", IsReaded = true },
+                                    ValueInfo = new() { TypeName = "Булево", Pres = "Ложь"u8.ToArray() } }
+                        }
+                    }
+                }
+            };
+            var response = await _manager.GetVariables(new VariablesArguments { VariablesReference = reference });
+            var variable = Assert.Single(response.Variables);
+            Assert.Equal("Отказ", variable.EvaluateName ?? variable.Name);
+            Assert.Equal("Булево", variable.Type);
+            Assert.Equal("Ложь", variable.Value);
+        }
+
         /// <summary>Останов, стек и область «Локальные»: ссылку на неё VS Code шлёт в запросе значений.</summary>
         private int StopAndTakeLocalsReference()
         {
@@ -118,17 +171,21 @@ namespace Onec.DebugAdapter.Tests
             _output.Dispose();
         }
 
-        /// <summary>Сервер отладки, который отказывает на любые вычисления.</summary>
+        /// <summary>Возвращает заданные локальные переменные или отказ сервера на ходу.</summary>
         private sealed class RefusingClient : FakeDebugServerClient
         {
             public bool Asked { get; private set; }
             public Action? OnAsk { get; set; }
+            public RdbgEvalLocalVariablesResponse? Locals { get; set; }
 
             public override Task<RdbgEvalLocalVariablesResponse?> EvalLocalVariables(
                 RdbgEvalLocalVariablesRequest request, CancellationToken cancellationToken = default)
             {
                 Asked = true;
                 OnAsk?.Invoke();
+
+                if (Locals != null)
+                    return Task.FromResult<RdbgEvalLocalVariablesResponse?>(Locals);
 
                 throw new InvalidOperationException(
                     "evalLocalVariables: 400 Bad request. Выполнение вычислений возможно только в остановленном предмете отладки");

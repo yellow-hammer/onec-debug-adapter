@@ -9,10 +9,9 @@ using Xunit;
 namespace Onec.DebugAdapter.Tests
 {
     /// <summary>
-    /// VS Code шлёт запросы и без заявленной поддержки: source — для поля ввода консоли отладки
-    /// при первом её открытии, pause — по кнопке «Пауза». Отказ на такой запрос сессию не обрывает.
+    /// Ответы на запросы настоящего DAP-клиента через канал ввода-вывода адаптера.
     /// </summary>
-    public class UnsupportedRequestTests : IDisposable
+    public class DebugProtocolRequestTests : IDisposable
     {
         private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(5);
 
@@ -23,7 +22,7 @@ namespace Onec.DebugAdapter.Tests
         private readonly Task _adapterRun;
         private readonly DebugProtocolHost _host;
 
-        public UnsupportedRequestTests()
+        public DebugProtocolRequestTests()
         {
             _adapterInput = new(PipeDirection.In, _toAdapter.ClientSafePipeHandle);
             _adapterOutput = new(PipeDirection.Out, _fromAdapter.ClientSafePipeHandle);
@@ -61,6 +60,24 @@ namespace Onec.DebugAdapter.Tests
         {
             await Assert.ThrowsAsync<ProtocolException>(() => Send(() => _host.SendRequestSync(new PauseRequest(1))));
             await AssertAlive();
+        }
+
+        [Theory]
+        [InlineData("next")]
+        [InlineData("stepIn")]
+        [InlineData("stepOut")]
+        public async Task ШагВозвращаетОтветПослеОтправкиНаСервер(string command)
+        {
+            await Send(() =>
+            {
+                switch (command)
+                {
+                    case "next": _host.SendRequestSync(new NextRequest(1)); break;
+                    case "stepIn": _host.SendRequestSync(new StepInRequest(1)); break;
+                    case "stepOut": _host.SendRequestSync(new StepOutRequest(1)); break;
+                    default: throw new ArgumentOutOfRangeException(nameof(command));
+                }
+            });
         }
 
         private async Task AssertAlive()
