@@ -5,6 +5,8 @@ on:
   push:
     branches:
       - main
+  repository_dispatch:
+    types: [dependabot-merged]
 
 permissions:
   contents: read
@@ -14,14 +16,17 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Работа с путями и сеть к серверу отладки различаются по ОС, поэтому набор идёт на всех трёх.
+  # Очередь macOS не должна задерживать PR. В main проверяем все три ОС.
   test:
     name: Тесты (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: >-
+          ${{ fromJSON(github.ref == 'refs/heads/main'
+            && '["ubuntu-latest", "windows-latest", "macos-latest"]'
+            || '["ubuntu-latest", "windows-latest"]') }}
     steps:
       - name: Получить код
         uses: actions/checkout@v7
@@ -81,3 +86,5 @@ jobs:
             exit 0
           fi
           gh api --method PUT "$pr/merge" -f sha="$HEAD_SHA" -f merge_method=merge
+          # Слияние через GITHUB_TOKEN не запускает CI по push в main.
+          gh api --method POST "repos/$GITHUB_REPOSITORY/dispatches" -f event_type=dependabot-merged
