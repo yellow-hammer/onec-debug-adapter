@@ -35,7 +35,7 @@
         <PackageReference Include="Newtonsoft.Json" Version="13.0.4"/>
         <PackageReference Include="RestSharp" Version="114.0.0"/>
         <PackageReference Include="System.Text.Json" Version="8.0.6" />
-        <PackageReference Include="System.Threading.Tasks.Dataflow" Version="8.0.1"/>
+        <PackageReference Include="System.Threading.Tasks.Dataflow" Version="11.0.1"/>
     </ItemGroup>
 
 </Project>
