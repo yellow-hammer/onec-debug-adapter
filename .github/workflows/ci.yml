@@ -31,10 +31,14 @@ jobs:
       - name: Получить код
         uses: actions/checkout@v7
 
-      - name: Установить .NET 8
+      - name: Установить .NET 10 LTS
+        id: dotnet
         uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: '8.0.x'
+          dotnet-version: '10.0.x'
+
+      - name: Выбрать SDK 10 среди установленных версий
+        run: dotnet new globaljson --sdk-version "${{ steps.dotnet.outputs.dotnet-version }}"
 
       - name: Собрать решение
         run: dotnet build onec-debug-adapter.sln -c Release --nologo

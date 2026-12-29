@@ -142,10 +142,14 @@ jobs:
           fi
         continue-on-error: true
 
-      - name: Установить .NET 8
+      - name: Установить .NET 10 LTS
+        id: dotnet
         uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: '8.0.x'
+          dotnet-version: '10.0.x'
+
+      - name: Выбрать SDK 10 среди установленных версий
+        run: dotnet new globaljson --sdk-version "${{ steps.dotnet.outputs.dotnet-version }}"
 
       - name: Собрать адаптер (dotnet publish)
         run: dotnet publish onec-debug-adapter.csproj -c Release -o out/onec-debug-adapter
