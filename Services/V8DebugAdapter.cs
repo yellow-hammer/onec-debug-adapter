@@ -12,14 +12,16 @@ namespace Onec.DebugAdapter.Services
 {
     public class V8DebugAdapter : DebugAdapterBase, IDisposable
     {
-        private CancellationToken _cancellation;
+        private readonly CancellationTokenSource _session = new();
+        private readonly CancellationToken _cancellation;
+        private SessionInput _input = null!;
         private bool disposedValue;
         private bool _attached = false;
         private bool _ownsDebuggee;
         private readonly object _disconnectGate = new();
         private Task? _disconnectTask;
-        private readonly object _endClientGate = new();
-        private Task? _endClientTask;
+        private int _clientStopStarted;
+        private readonly TaskCompletionSource _clientStopRequested = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private IReadOnlySet<string> _clientTargetIds = new HashSet<string>();
         private int _terminatedSent;
         private volatile bool _serverLost;
@@ -56,6 +58,7 @@ namespace Onec.DebugAdapter.Services
             DebuggeeProcess debuggee,
             DebugServerProcess debugServer)
         {
+            _cancellation = _session.Token;
             _configuration = configuration;
             _metadataProvider = metadataProvider;
             _debugServerClient = debugServerClient;
@@ -72,9 +75,13 @@ namespace Onec.DebugAdapter.Services
 
         public async Task Run(Stream input, Stream output, CancellationToken cancellationToken = default)
         {
-            _cancellation = cancellationToken;
-            InitializeProtocolClient(input, output);
-            _cancellation.Register(Protocol.Stop);
+            _input = new SessionInput(input);
+            InitializeProtocolClient(_input, output);
+            using var registration = cancellationToken.Register(() =>
+            {
+                _session.Cancel();
+                Protocol.Stop();
+            });
 
             await Task.Run(async () =>
             {
@@ -83,7 +90,9 @@ namespace Onec.DebugAdapter.Services
                 Protocol.Run();
                 Protocol.WaitForReader();
 
-                await Disconnect();
+                // При обрыве канала запрос disconnect мог не прийти.
+                if (_input.DisconnectResponse == null)
+                    await Disconnect();
             }, cancellationToken);
         }
 
@@ -282,15 +291,22 @@ namespace Onec.DebugAdapter.Services
         {
             // Ответ сразу: событие terminated уйдёт, когда клиент закроется сам.
             responder.SetResponse(new TerminateResponse());
-            _ = EndClient();
+            _ = RequestClientStop();
         }
 
-        protected override async void HandleDisconnectRequestAsync(IRequestResponder<DisconnectArguments> responder)
+        protected override void HandleDisconnectRequestAsync(IRequestResponder<DisconnectArguments> responder)
+            => _input.DisconnectResponse ??= ReplyToDisconnect(responder);
+
+        private async Task ReplyToDisconnect(IRequestResponder<DisconnectArguments> responder)
         {
             try
             {
                 await Disconnect();
                 responder.SetResponse(new DisconnectResponse());
+            }
+            catch (OperationCanceledException) when (_session.IsCancellationRequested)
+            {
+                SetProtocolError(responder, "Не удалось дождаться отключения от сервера отладки 1С.");
             }
             catch (Exception ex)
             {
@@ -409,10 +425,12 @@ namespace Onec.DebugAdapter.Services
                 return;
             }
 
-            // Обычно клиент уже закрыт запросом terminate. Иначе — повторный «Стоп» или закрытие
-            // окна VS Code: команду завершения отправляем, выхода клиента не ждём.
+            // Единый срок для всех запросов к 1С, чтобы не задерживать следующие подключения по TCP.
+            _session.CancelAfter(DisconnectBudget);
+
+            // Дожидаемся ответа на команду завершения. Выход процесса 1С может занять весь срок disconnect.
             if (_ownsDebuggee && !_debuggee.HasExited)
-                await Task.WhenAny(EndClient(), Task.Delay(DisconnectBudget));
+                await RequestClientStop().WaitAsync(_cancellation);
 
             // Остановленный предмет ждёт команду. detachDebugUI её не шлёт, и сеанс на сервере остаётся стоять.
             // Чужие сеансы продолжают работу, свой завершается командой сервера отладки.
@@ -422,13 +440,16 @@ namespace Onec.DebugAdapter.Services
             _attached = false;
 
             await _measureManager.DisableOnDisconnect();
-            await _debugServerClient.DetachDebugUI(_configuration.CreateRequest<RdbgDetachDebugUiRequest>());
+            await _debugServerClient.DetachDebugUI(_configuration.CreateRequest<RdbgDetachDebugUiRequest>(), _cancellation);
         }
 
-        private Task EndClient()
+        private Task RequestClientStop()
         {
-            lock (_endClientGate)
-                return _endClientTask ??= EndClientCore();
+            // terminate и последующий disconnect используют одну команду завершения.
+            if (Interlocked.Exchange(ref _clientStopStarted, 1) == 0)
+                _ = EndClientCore();
+
+            return _clientStopRequested.Task;
         }
 
         /// <summary>
@@ -450,8 +471,10 @@ namespace Onec.DebugAdapter.Services
                 if (!terminated)
                     _debuggee.RequestClose();
 
-                if (!await _debuggee.WaitForExit(ClientExitTimeout) && terminated && _debuggee.RequestClose())
-                    await _debuggee.WaitForExit(ClientCloseTimeout);
+                _clientStopRequested.TrySetResult();
+                var exited = await _debuggee.WaitForExit(ClientExitTimeout).WaitAsync(_cancellation);
+                if (!exited && terminated && _debuggee.RequestClose())
+                    await _debuggee.WaitForExit(ClientCloseTimeout).WaitAsync(_cancellation);
 
                 if (!_debuggee.HasExited)
                 {
@@ -459,13 +482,17 @@ namespace Onec.DebugAdapter.Services
                     Protocol.SendError("Клиент 1С не закрылся. Закройте его окно.");
                 }
             }
+            catch (OperationCanceledException) when (_cancellation.IsCancellationRequested) { }
             catch (Exception ex)
             {
                 Log.Debug($"завершение клиента 1С: {ex.Message}");
             }
             finally
             {
-                SendTerminated();
+                // Разблокируем disconnect и при раннем выходе или ошибке запроса.
+                _clientStopRequested.TrySetResult();
+                if (!_cancellation.IsCancellationRequested)
+                    SendTerminated();
             }
         }
 
@@ -504,7 +531,7 @@ namespace Onec.DebugAdapter.Services
             Log.Debug($"завершение предметов отладки: {string.Join(", ", targets.Select(t => $"{t.TargetType} сеанс {t.SeanceNo}"))}");
             try
             {
-                await _debugServerClient.Terminate(request);
+                await _debugServerClient.Terminate(request, _cancellation);
                 return true;
             }
             catch (Exception ex)
@@ -568,6 +595,8 @@ namespace Onec.DebugAdapter.Services
             {
                 if (disposing)
                 {
+                    _session.Cancel();
+                    _session.Dispose();
                     _debugServerClient.Dispose();
                 }
 

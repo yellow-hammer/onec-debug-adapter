@@ -94,10 +94,9 @@ namespace Onec.DebugAdapter.Tests
                 Assert.Contains(errors, e => e.Contains("Сервер отладки перезапущен"));
 
             await Task.Run(() => host.SendRequestSync(new DisconnectRequest())).WaitAsync(Timeout);
+            await adapterRun.WaitAsync(Timeout);
 
             host.Stop();
-            toAdapter.Dispose();
-            await adapterRun.WaitAsync(Timeout);
         }
     }
 }
