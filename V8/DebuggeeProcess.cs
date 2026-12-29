@@ -64,7 +64,7 @@ namespace Onec.DebugAdapter.V8
                 ? "/P\"***\""
                 : argument;
 
-        public void Run()
+        public virtual void Run()
         {
             var connectionString = _configuration.InfoBase.Connect ?? "";
             var arguments = new List<string>
@@ -119,7 +119,7 @@ namespace Onec.DebugAdapter.V8
         }
 
         /// <summary>Ждёт выхода клиента. true, если клиент вышел за отведённое время.</summary>
-        public async Task<bool> WaitForExit(TimeSpan timeout)
+        public virtual async Task<bool> WaitForExit(TimeSpan timeout)
         {
             if (_process == null)
                 return true;

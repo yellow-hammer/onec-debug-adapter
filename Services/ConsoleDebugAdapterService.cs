@@ -26,14 +26,15 @@ namespace Onec.DebugAdapter.Services
                 var debugAdapter = scope.ServiceProvider.GetRequiredService<V8DebugAdapter>();
 
                 await debugAdapter.Run(Console.OpenStandardInput(), Console.OpenStandardOutput(), stoppingToken);
-
-                if (!_hostApplicationLifetime.ApplicationStopping.IsCancellationRequested)
-                    _hostApplicationLifetime.StopApplication();
             }
             catch (TaskCanceledException) { }
             catch (Exception ex)
             {
                 _logger.LogError(ex.Message);
+            }
+            finally
+            {
+                _hostApplicationLifetime.StopApplication();
             }
         }
     }

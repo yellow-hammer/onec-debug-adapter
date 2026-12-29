@@ -20,7 +20,7 @@ namespace Onec.DebugAdapter.Tests
         public Task<RdbgStepResponse?> Step(RdbgStepRequest request, CancellationToken cancellationToken = default)
             => Task.FromResult<RdbgStepResponse?>(null);
 
-        public Task Terminate(RdbgTerminateRequest request, CancellationToken cancellationToken = default)
+        public virtual Task Terminate(RdbgTerminateRequest request, CancellationToken cancellationToken = default)
             => throw new NotSupportedException();
 
         public virtual Task<RdbgEvalLocalVariablesResponse?> EvalLocalVariables(RdbgEvalLocalVariablesRequest request, CancellationToken cancellationToken = default)
@@ -28,9 +28,9 @@ namespace Onec.DebugAdapter.Tests
 
         public void Dispose() { }
         public Task ClearBreakOnNextStatement(RdbgSetBreamOnNextStatementRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<RdbgAttachDebugUiResponse?> AttachDebugUI(RdbgAttachDebugUiRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public virtual Task<RdbgAttachDebugUiResponse?> AttachDebugUI(RdbgAttachDebugUiRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<RdbgAttachDetachDbgTargetResponse?> AttachDetachDbgTargets(RdbgAttachDetachDebugTargetsRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<RdbgDetachDebugUiResponse?> DetachDebugUI(RdbgDetachDebugUiRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public virtual Task<RdbgDetachDebugUiResponse?> DetachDebugUI(RdbgDetachDebugUiRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<RdbgEvalExprResponse?> EvalExpr(RdbgEvalExprRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task ModifyValue(RdbgModifyValueRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<RdbgGetCallStackResponse?> GetCallStack(RdbgGetCallStackRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
@@ -40,7 +40,7 @@ namespace Onec.DebugAdapter.Tests
         public Task SetAutoAttachSettings(RdbgSetAutoAttachSettingsRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task SetBreakOnRTE(RdbgSetRunTimeErrorProcessingRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task SetMeasureMode(RdbgSetMeasureModeRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task Test(CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public virtual Task Test(CancellationToken cancellationToken = default) => throw new NotSupportedException();
     }
 
     /// <summary>События сервера отладки: тест поднимает их сам.</summary>
@@ -74,7 +74,8 @@ namespace Onec.DebugAdapter.Tests
         public DebugTargetId[] GetAttachedDebugTargets() => [];
         public Task<DebugTargetId[]> GetDebugTargets() => Task.FromResult<DebugTargetId[]>([]);
         public Task RememberTargetsBeforeClient() => Task.CompletedTask;
-        public Task<IReadOnlyList<DebugTargetId>> ClientSessionTargets() => Task.FromResult<IReadOnlyList<DebugTargetId>>([]);
+        public IReadOnlyList<DebugTargetId> ClientTargets { get; init; } = [];
+        public Task<IReadOnlyList<DebugTargetId>> ClientSessionTargets() => Task.FromResult(ClientTargets);
         public Task SetAutoAttachTargetTypes(List<DebugTargetType> types) => Task.CompletedTask;
         public List<DebugTargetType> GetAutoAttachTargetTypes() => [];
         public Task AttachDebugTargets(List<DebugTargetId> debugTargets) => Task.CompletedTask;
