@@ -4,6 +4,10 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    # Основную версию Hosting меняем вместе с целевой версией .NET.
+    ignore:
+      - dependency-name: "Microsoft.Extensions.Hosting"
+        update-types: ["version-update:semver-major"]
     groups:
       patches:
         patterns: ["*"]
