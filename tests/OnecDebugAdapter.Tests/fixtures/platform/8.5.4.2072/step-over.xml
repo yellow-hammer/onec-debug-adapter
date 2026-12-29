@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- БСП 3.1.11.392, F10 с 91 на 95. Оставлен верхний кадр, без данных сеанса. -->
+<response xmlns="http://v8.1c.ru/8.3/debugger/debugBaseData"
+          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+          xmlns:r="http://v8.1c.ru/8.3/debugger/debugRDBGRequestResponse"
+          xmlns:d="http://v8.1c.ru/8.3/debugger/debugDBGUICommands">
+  <r:result xsi:type="d:DBGUIExtCmdInfoCallStackFormed">
+    <d:cmdIDNum>7</d:cmdIDNum>
+    <d:cmdID>callStackFormed</d:cmdID>
+    <d:stopByBP>true</d:stopByBP>
+    <d:suspendedByOther>false</d:suspendedByOther>
+    <d:callStack>
+      <moduleID>
+        <objectID>eae627db-c52b-4e41-94d1-58db28cd0063</objectID>
+        <propertyID>d5963243-262e-4398-b4d7-fb16d06484f6</propertyID>
+      </moduleID>
+      <lineNo>95</lineNo>
+      <isFantom>false</isFantom>
+    </d:callStack>
+  </r:result>
+</response>

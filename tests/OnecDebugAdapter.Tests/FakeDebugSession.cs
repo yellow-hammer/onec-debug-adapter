@@ -10,6 +10,7 @@ namespace Onec.DebugAdapter.Tests
     internal class FakeDebugServerClient : IDebugServerClient
     {
         public RdbgSetBreakpointsRequest? LastRequest { get; private set; }
+        public RdbgStepResponse? StepResponse { get; init; }
 
         public Task SetBreakpoints(RdbgSetBreakpointsRequest request, CancellationToken cancellationToken = default)
         {
@@ -18,7 +19,7 @@ namespace Onec.DebugAdapter.Tests
         }
 
         public Task<RdbgStepResponse?> Step(RdbgStepRequest request, CancellationToken cancellationToken = default)
-            => Task.FromResult<RdbgStepResponse?>(null);
+            => Task.FromResult(StepResponse);
 
         public Task Terminate(RdbgTerminateRequest request, CancellationToken cancellationToken = default)
             => throw new NotSupportedException();
@@ -61,6 +62,7 @@ namespace Onec.DebugAdapter.Tests
         public event EventHandler<string>? DebugServerLost;
 
         public void RaiseCallStackFormed(CallStackFormedEventArgs args) => CallStackFormed?.Invoke(this, args);
+        public void RaiseCorrectedBreakpoints(CorrectedBreakpointsArgs args) => CorrectedBreakpoints?.Invoke(this, args);
         public void RaiseDebugServerLost(string reason) => DebugServerLost?.Invoke(this, reason);
 
         public void Run(DebugProtocolClient debugProtocolClient, CancellationToken cancellationToken) { }
@@ -69,6 +71,7 @@ namespace Onec.DebugAdapter.Tests
 
     internal sealed class FakeDebugTargetsManager : IDebugTargetsManager
     {
+        public bool Attached { get; init; }
         public Task Run(DebugProtocolClient client, CancellationToken cancellationToken) => Task.CompletedTask;
         public DebugTargetId GetTargetId(int threadId) => new();
         public DebugTargetId[] GetAttachedDebugTargets() => [];
@@ -81,7 +84,7 @@ namespace Onec.DebugAdapter.Tests
         public Task DetachDebugTargets(List<DebugTargetIdLight> debugTargets, bool sendDetachRequest) => Task.CompletedTask;
         public ThreadsResponse GetThreads(ThreadsArguments args) => throw new NotSupportedException();
         public int GetThreadId(DebugTargetIdLight debugTargetId) => 0;
-        public bool DebugTargetAttached(DebugTargetIdLight debugTarget) => false;
+        public bool DebugTargetAttached(DebugTargetIdLight debugTarget) => Attached;
     }
 
     /// <summary>Кэш модулей в этих проверках не нужен: до путей дело не доходит.</summary>
