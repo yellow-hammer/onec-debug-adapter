@@ -1,5 +1,6 @@
 ﻿using Microsoft.VisualStudio.Shared.VSCodeDebugProtocol;
 using Microsoft.VisualStudio.Shared.VSCodeDebugProtocol.Messages;
+using Onec.DebugAdapter.DebugServer;
 
 namespace Onec.DebugAdapter.Services
 {
@@ -9,6 +10,7 @@ namespace Onec.DebugAdapter.Services
         Task<SetBreakpointsResponse> SetBreakpoints(SetBreakpointsArguments args);
         Task<SetExceptionBreakpointsResponse> SetExceptionBreakpoints(SetExceptionBreakpointsArguments args);
         Task<StackTraceResponse> GetCallStack(StackTraceArguments args);
+        Task<RdbgStepResponse?> Step(int threadId, DebugStepAction action);
         void ThreadResumed(int threadId);
         /// <summary>Продолжает остановленные предметы, кроме перечисленных.</summary>
         Task ResumeStopped(IReadOnlySet<string> exceptTargetIds);

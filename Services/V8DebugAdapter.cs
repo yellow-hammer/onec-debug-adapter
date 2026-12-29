@@ -518,13 +518,7 @@ namespace Onec.DebugAdapter.Services
         {
             try
             {
-                var request = _configuration.CreateRequest<RdbgStepRequest>();
-                request.TargetId = _debugTargetsManager.GetTargetId(threadId).ToLight();
-                request.Action = action;
-
-                // Отметка до отправки: запрос значений может прийти, пока шаг ещё в пути.
-                _stoppingManager.ThreadResumed(threadId);
-                var response = await _debugServerClient.Step(request, _cancellation);
+                var response = await _stoppingManager.Step(threadId, action);
 
                 if (response?.ItemSpecified == true)
                     foreach (var item in response!.Item)
@@ -536,7 +530,9 @@ namespace Onec.DebugAdapter.Services
                             switch (item.State)
                             {
                                 case DbgTargetState.Worked:
-                                    _stoppingManager.ThreadResumed(itemThreadId);
+                                    // Для инициатора шаг уже отмечен, а останов мог опередить ответ.
+                                    if (itemThreadId != threadId)
+                                        _stoppingManager.ThreadResumed(itemThreadId);
                                     Protocol.SendEvent(new ContinuedEvent()
                                     {
                                         ThreadId = itemThreadId,

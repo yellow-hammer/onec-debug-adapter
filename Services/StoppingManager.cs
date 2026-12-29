@@ -31,7 +31,7 @@ namespace Onec.DebugAdapter.Services
         private int _lastFrameId;
         // Потоки, которым отправлен шаг или продолжение: пока предмет отладки снова не остановился,
         // сервер отвечает на вычисления отказом.
-        private readonly ConcurrentDictionary<int, bool> _resumedThreads = new();
+        private readonly ConcurrentDictionary<int, DebugStepAction> _resumedThreads = new();
 
         private readonly ConcurrentDictionary<string, TaskCompletionSource<List<CalculationResultBaseData>>> _evaluationTasks = new();
         private readonly References<(int ThreadId, int FrameId, List<SourceCalculationDataItem> Path, ViewInterface Interface)> _variableIdentifiers = new();
@@ -42,6 +42,8 @@ namespace Onec.DebugAdapter.Services
         // Запросы точек идут подряд (правка точки в редакторе порождает быструю пару запросов) —
         // конкурентные setBreakpoints сервер отвергает.
         private readonly SemaphoreSlim _setBreakpointsLock = new(1, 1);
+        // Точки, принятые сервером, включая сдвиги строк и зеркала в расширениях.
+        private volatile ModuleBpInfoInternal[] _installedBreakpoints = [];
         // Идентификаторы DAP-точек по исходнику (в порядке BpInfo) — для адресного применения correctedBP.
         private readonly ConcurrentDictionary<string, List<int>> _moduleBreakpointIds = new(StringComparer.OrdinalIgnoreCase);
         private int _nextBreakpointId = 1;
@@ -74,8 +76,16 @@ namespace Onec.DebugAdapter.Services
         // Сервер скорректировал строки точек останова на исполняемые — двигаем маркеры в VS Code.
         private void CorrectedBreakpointsHandler(object? sender, CorrectedBreakpointsArgs e)
         {
+            var installed = _installedBreakpoints;
             foreach (var module in e.Info.BpWorkspace)
             {
+                if (module.Id == null)
+                    continue;
+
+                var index = System.Array.FindIndex(installed, m => SameModule(m.Id, module.Id));
+                if (index >= 0)
+                    Volatile.Write(ref installed[index], module);
+
                 var correctedPath = CallStackMapper.ResolveSourcePath(_metadataProvider, module.Id);
                 Log.Debug($"коррекция точек: url=\"{module.Id?.Url}\" obj={module.Id?.ObjectId} prop={module.Id?.PropertyId} исходник={(correctedPath == null ? "не сопоставлен" : Path.GetFileName(correctedPath))}");
                 if (correctedPath == null)
@@ -253,6 +263,7 @@ namespace Onec.DebugAdapter.Services
             Log.Debug($"точки: запрос из {modules.Count} модулей, {modules.Values.Sum(m => m.BpInfo.Count)} точек");
 
             await _debugServerClient.SetBreakpoints(request);
+            _installedBreakpoints = [.. request.BpWorkspace];
 
             return debuggerResponse;
         }
@@ -412,10 +423,30 @@ namespace Onec.DebugAdapter.Services
             throw new KeyNotFoundException($"Кадр стека {frameId} недоступен");
         }
 
-        /// <summary>
-        /// Предмету отладки отправлен шаг или продолжение. Отметка снимается на следующем останове.
-        /// </summary>
-        public void ThreadResumed(int threadId) => _resumedThreads[threadId] = true;
+        public Task<RdbgStepResponse?> Step(int threadId, DebugStepAction action)
+            => Step(threadId, _targetsManager.GetTargetId(threadId), action);
+
+        private async Task<RdbgStepResponse?> Step(int threadId, DebugTargetId target, DebugStepAction action)
+        {
+            var request = _configuration.CreateRequest<RdbgStepRequest>();
+            request.TargetId = target.ToLight();
+            request.Action = action;
+
+            // Событие останова и запрос значений могут прийти раньше ответа на шаг.
+            _resumedThreads[threadId] = action;
+            try
+            {
+                return await _debugServerClient.Step(request, _cancellation);
+            }
+            catch
+            {
+                _resumedThreads.TryRemove(threadId, out _);
+                throw;
+            }
+        }
+
+        // Ответ сервера может перечислять и другие предметы, у которых уже есть свой шаг.
+        public void ThreadResumed(int threadId) => _resumedThreads.TryAdd(threadId, DebugStepAction.Continue);
 
         /// <summary>
         /// detachDebugUI остановленный предмет не отпускает: вызов на сервере продолжает стоять,
@@ -439,10 +470,9 @@ namespace Onec.DebugAdapter.Services
                 if (exceptTargetIds.Contains(target.Id))
                     continue;
 
-                ThreadResumed(threadId);
                 try
                 {
-                    await ContinueDebugTarget(target);
+                    await Step(threadId, target, DebugStepAction.Continue);
                 }
                 catch (System.Exception ex)
                 {
@@ -960,46 +990,50 @@ namespace Onec.DebugAdapter.Services
             if (e.Info.SendMessageOnly == true)
             {
                 // Точка с выводом сообщения: предмет отладки сразу идёт дальше.
-                ThreadResumed(threadId);
-                await ContinueDebugTarget(e.Info.TargetId);
+                await Step(threadId, e.Info.TargetId, DebugStepAction.Continue);
                 return;
             }
 
             if (e.Info.SendHitCounterOnly)
                 return;
 
-            _resumedThreads.TryRemove(threadId, out _);
-
-            if (e.Info.StopByBp == true || e.Info.SuspendedByOther)
-                _client.SendEvent(new StoppedEvent()
-                {
-                    Reason = StoppedEvent.ReasonValue.Breakpoint,
-                    AllThreadsStopped = false,
-                    ThreadId = threadId
-                });
-            else
+            _resumedThreads.TryRemove(threadId, out var action);
+            _client.SendEvent(new StoppedEvent()
             {
-                _client.SendEvent(new StoppedEvent()
-                {
-                    Reason = StoppedEvent.ReasonValue.Step,
-                    AllThreadsStopped = false,
-                    ThreadId = threadId
-                });
-            }
+                Reason = StopReason(e.Info, action, frames.FirstOrDefault()),
+                AllThreadsStopped = false,
+                ThreadId = threadId
+            });
         }
 
-        private async Task ContinueDebugTarget(DebugTargetId target)
+        private StoppedEvent.ReasonValue StopReason(DbguiExtCmdInfoCallStackFormed info,
+            DebugStepAction action, StackItemViewInfoData? top)
         {
-            var request = _configuration.CreateRequest<RdbgStepRequest>();
-            request.TargetId = target.ToLight();
-            request.Action = DebugStepAction.Continue;
+            // В 1С 8.5.4 stopByBP=true и после обычного F10. Если шаг прервала
+            // настоящая точка, она должна быть в верхнем кадре на строке останова.
+            if (info.SuspendedByOther)
+                return StoppedEvent.ReasonValue.Breakpoint;
+            if (!info.StopByBp)
+                return StoppedEvent.ReasonValue.Step;
+            if (action is not (DebugStepAction.Step or DebugStepAction.StepIn or DebugStepAction.StepOut)
+                || top?.ModuleId == null || top.LineNo <= 0)
+                return StoppedEvent.ReasonValue.Breakpoint;
 
-            await _debugServerClient.Step(request, _cancellation);
+            var hit = _installedBreakpoints.Any(m => SameModule(m.Id, top.ModuleId)
+                && m.BpInfo.Any(bp => bp.IsActive && !bp.ContinueExecution && bp.Line == top.LineNo));
+            return hit ? StoppedEvent.ReasonValue.Breakpoint : StoppedEvent.ReasonValue.Step;
         }
+
+        private static bool SameModule(BslModuleIdInternal a, BslModuleIdInternal b)
+            => string.Equals(a.ObjectId, b.ObjectId, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(a.PropertyId, b.PropertyId, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(a.ExtensionName, b.ExtensionName, StringComparison.OrdinalIgnoreCase)
+                && (string.IsNullOrEmpty(b.Url) || string.Equals(a.Url, b.Url, StringComparison.OrdinalIgnoreCase));
 
         private void RuntimeExceptionHandler(object? sender, RuntimeExceptionArgs e)
         {
             var threadId = _targetsManager.GetThreadId(e.Info.TargetId);
+            _resumedThreads.TryRemove(threadId, out _);
 
             if (e.Info.CallStackSpecified)
                 SetThreadStack(threadId, e.Info.CallStack.Reverse().ToList());
